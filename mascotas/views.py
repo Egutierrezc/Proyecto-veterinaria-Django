@@ -1,20 +1,42 @@
+from django.conf import settings
 from django.contrib.auth import login, logout
-from django.contrib.auth.decorators import login_required
 from django.contrib.auth.forms import AuthenticationForm
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
+from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
-from django.views.decorators.http import require_POST
-from rest_framework.authtoken.models import Token
+from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
+from .decorators import session_required
 from .forms import MascotaForm, RegistroForm
-from .models import Mascota
+from .models import Mascota, UserSession
 
 
+def _start_web_session(request, user):
+    login(request, user)
+    request.session.set_expiry(settings.SESSION_COOKIE_AGE)
+    request.session.save()
+    session_key = request.session.session_key
+    if session_key is None:
+        raise RuntimeError('No se pudo persistir la sesión del usuario.')
+
+    UserSession.objects.update_or_create(
+        django_session_key=session_key,
+        defaults={
+            'user': user,
+            'expires_at': request.session.get_expiry_date(),
+            'is_revoked': False,
+            'revoked_at': None,
+        },
+    )
+
+
+@require_GET
 def home(request):
     return render(request, 'mascotas/home.html')
 
 
+@require_http_methods(['GET', 'POST'])
 def register_view(request):
     if request.user.is_authenticated:
         return redirect('home')
@@ -23,8 +45,7 @@ def register_view(request):
         form = RegistroForm(request.POST)
         if form.is_valid():
             user = form.save()
-            Token.objects.get_or_create(user=user)
-            login(request, user)
+            _start_web_session(request, user)
             return redirect('home')
     else:
         form = RegistroForm()
@@ -32,6 +53,7 @@ def register_view(request):
     return render(request, 'mascotas/register.html', {'form': form})
 
 
+@require_http_methods(['GET', 'POST'])
 def login_view(request):
     if request.user.is_authenticated:
         return redirect('home')
@@ -48,8 +70,7 @@ def login_view(request):
         form = AuthenticationForm(request, data=request.POST)
         if form.is_valid():
             user = form.get_user()
-            login(request, user)
-            Token.objects.get_or_create(user=user)
+            _start_web_session(request, user)
             return redirect(next_url)
     else:
         form = AuthenticationForm(request)
@@ -61,19 +82,28 @@ def login_view(request):
 
 @require_POST
 def logout_view(request):
-    if request.user.is_authenticated:
-        Token.objects.filter(user=request.user).delete()
+    session_key = request.session.session_key
+    if session_key:
+        UserSession.objects.filter(
+            django_session_key=session_key,
+            is_revoked=False,
+        ).update(
+            is_revoked=True,
+            revoked_at=timezone.now(),
+        )
     logout(request)
     return redirect('home')
 
 
-@login_required
+@require_GET
+@session_required
 def mascota_list(request):
     mascotas = Mascota.objects.all()
     return render(request, 'mascotas/mascota_list.html', {'mascotas': mascotas})
 
 
-@login_required
+@require_http_methods(['GET', 'POST'])
+@session_required
 def mascota_create(request):
     if request.method == 'POST':
         form = MascotaForm(request.POST)
@@ -86,7 +116,8 @@ def mascota_create(request):
     return render(request, 'mascotas/mascota_form.html', {'form': form, 'titulo': 'Registrar mascota'})
 
 
-@login_required
+@require_http_methods(['GET', 'POST'])
+@session_required
 def mascota_update(request, pk):
     mascota = get_object_or_404(Mascota, pk=pk)
 
@@ -101,7 +132,8 @@ def mascota_update(request, pk):
     return render(request, 'mascotas/mascota_form.html', {'form': form, 'titulo': 'Editar mascota', 'mascota': mascota})
 
 
-@login_required
+@require_http_methods(['GET', 'POST'])
+@session_required
 def mascota_delete(request, pk):
     mascota = get_object_or_404(Mascota, pk=pk)
 

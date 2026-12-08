@@ -1,5 +1,26 @@
+from django.conf import settings
 from django.db import models
 from django.utils import timezone
+
+
+class UserSession(models.Model):
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name='managed_sessions',
+    )
+    django_session_key = models.CharField(max_length=40, null=True, blank=True, unique=True)
+    jwt_session_id = models.UUIDField(null=True, blank=True, unique=True)
+    created_at = models.DateTimeField(default=timezone.now)
+    expires_at = models.DateTimeField()
+    is_revoked = models.BooleanField(default=False)
+    revoked_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f'Sesión de {self.user} ({"revocada" if self.is_revoked else "activa"})'
 
 
 class Mascota(models.Model):

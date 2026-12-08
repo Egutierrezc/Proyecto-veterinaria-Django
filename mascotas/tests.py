@@ -1,10 +1,20 @@
+from datetime import timedelta
+
+from django.conf import settings
+
 from django.test import TestCase
 from django.urls import reverse
 from django.contrib.auth import get_user_model
-from rest_framework.authtoken.models import Token
+from django.utils import timezone
+from rest_framework.exceptions import AuthenticationFailed
+from rest_framework.test import APIClient, APIRequestFactory
+from rest_framework_simplejwt.tokens import AccessToken
+
+from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
 
 from .forms import MascotaForm
-from .models import Mascota
+from .jwt_authentication import ActiveSessionJWTAuthentication
+from .models import Mascota, UserSession
 
 
 def valid_mascota_data():
@@ -21,11 +31,367 @@ def valid_mascota_data():
     }
 
 
+class JwtAuthenticationTests(TestCase):
+    def setUp(self):
+        get_user_model().objects.create_user(
+            username='jwt-user',
+            password='ClaveSegura123!',
+        )
+        self.client = APIClient(enforce_csrf_checks=True)
+        csrf_response = self.client.get(reverse('api_csrf'))
+        self.csrf_token = csrf_response.cookies[settings.CSRF_COOKIE_NAME].value
+
+    def post_with_csrf(self, url, data=None):
+        return self.client.post(
+            url,
+            data or {},
+            format='json',
+            HTTP_X_CSRFTOKEN=self.csrf_token,
+        )
+
+    def obtain_tokens(self):
+        return self.post_with_csrf(
+            reverse('token_obtain_pair'),
+            {'username': 'jwt-user', 'password': 'ClaveSegura123!'},
+        )
+
+    def test_token_endpoint_returns_access_and_httponly_refresh_cookie(self):
+        response = self.obtain_tokens()
+        refresh_cookie = response.cookies[settings.JWT_REFRESH_COOKIE_NAME]
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('access', response.data)
+        self.assertNotIn('refresh', response.data)
+        self.assertTrue(refresh_cookie['httponly'])
+        self.assertEqual(bool(refresh_cookie['secure']), settings.JWT_REFRESH_COOKIE_SECURE)
+        self.assertEqual(refresh_cookie['samesite'], 'Lax')
+        self.assertEqual(refresh_cookie['path'], '/api/')
+        self.assertEqual(refresh_cookie['max-age'], 60 * 60 * 24)
+        session = UserSession.objects.get()
+        self.assertEqual(session.user.username, 'jwt-user')
+        self.assertEqual(str(session.jwt_session_id), AccessToken(response.data['access'])['sid'])
+        self.assertGreater(session.expires_at, timezone.now())
+        self.assertFalse(session.is_revoked)
+        self.assertTrue(
+            OutstandingToken.objects.filter(token=refresh_cookie.value).exists()
+        )
+
+    def test_token_endpoint_requires_csrf_token(self):
+        response = self.client.post(
+            reverse('token_obtain_pair'),
+            {'username': 'jwt-user', 'password': 'ClaveSegura123!'},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, 403)
+
+    def test_token_endpoint_rejects_invalid_credentials(self):
+        response = self.post_with_csrf(
+            reverse('token_obtain_pair'),
+            {'username': 'jwt-user', 'password': 'incorrecta'},
+        )
+
+        self.assertEqual(response.status_code, 401)
+
+    def test_refresh_endpoint_returns_new_access_token(self):
+        token_response = self.obtain_tokens()
+        old_refresh = token_response.cookies[settings.JWT_REFRESH_COOKIE_NAME].value
+
+        response = self.post_with_csrf(
+            reverse('token_refresh'),
+        )
+        new_refresh = response.cookies[settings.JWT_REFRESH_COOKIE_NAME].value
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('access', response.data)
+        self.assertNotIn('refresh', response.data)
+        self.assertNotEqual(old_refresh, new_refresh)
+        self.assertTrue(
+            BlacklistedToken.objects.filter(
+                token__token=old_refresh,
+            ).exists()
+        )
+
+        self.client.cookies[settings.JWT_REFRESH_COOKIE_NAME] = old_refresh
+        reused_response = self.post_with_csrf(
+            reverse('token_refresh'),
+        )
+        self.assertEqual(reused_response.status_code, 401)
+
+    def test_refresh_endpoint_rejects_invalid_token(self):
+        self.client.cookies[settings.JWT_REFRESH_COOKIE_NAME] = 'invalid-token'
+        response = self.post_with_csrf(reverse('token_refresh'))
+
+        self.assertEqual(response.status_code, 401)
+
+    def test_refresh_endpoint_rejects_missing_cookie(self):
+        response = self.post_with_csrf(reverse('token_refresh'))
+
+        self.assertEqual(response.status_code, 401)
+
+    def test_refresh_endpoint_requires_csrf_token(self):
+        self.obtain_tokens()
+
+        response = self.client.post(
+            reverse('token_refresh'),
+            {},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, 403)
+
+    def test_protected_endpoint_rejects_missing_access_token(self):
+        response = self.client.post(reverse('api_logout'), format='json')
+
+        self.assertEqual(response.status_code, 401)
+
+    def test_protected_endpoint_rejects_invalid_access_token(self):
+        self.client.credentials(HTTP_AUTHORIZATION='Bearer invalid-token')
+
+        response = self.client.post(reverse('api_logout'), format='json')
+
+        self.assertEqual(response.status_code, 401)
+
+    def test_protected_endpoint_rejects_expired_access_token(self):
+        token_response = self.obtain_tokens()
+        expired_token = AccessToken(token_response.data['access'])
+        expired_token.set_exp(from_time=timezone.now() - timedelta(minutes=6))
+        self.client.credentials(HTTP_AUTHORIZATION=f'Bearer {expired_token}')
+
+        response = self.client.post(reverse('api_logout'), format='json')
+
+        self.assertEqual(response.status_code, 401)
+
+    def test_access_token_authenticates_request(self):
+        token_response = self.obtain_tokens()
+        request = APIRequestFactory().get(
+            '/api/mascotas/',
+            HTTP_AUTHORIZATION=f"Bearer {token_response.data['access']}",
+        )
+
+        authenticated_user, _ = ActiveSessionJWTAuthentication().authenticate(request)
+
+        self.assertEqual(authenticated_user.username, 'jwt-user')
+
+    def test_revoked_session_rejects_access_token(self):
+        token_response = self.obtain_tokens()
+        UserSession.objects.update(
+            is_revoked=True,
+            revoked_at=timezone.now(),
+        )
+        request = APIRequestFactory().get(
+            '/api/mascotas/',
+            HTTP_AUTHORIZATION=f"Bearer {token_response.data['access']}",
+        )
+
+        with self.assertRaises(AuthenticationFailed):
+            ActiveSessionJWTAuthentication().authenticate(request)
+
+    def test_logout_revokes_only_the_current_jwt_session(self):
+        first_tokens = self.obtain_tokens()
+        first_refresh = first_tokens.cookies[settings.JWT_REFRESH_COOKIE_NAME].value
+        first_session_id = AccessToken(first_tokens.data['access'])['sid']
+        second_tokens = self.obtain_tokens()
+        second_refresh = second_tokens.cookies[settings.JWT_REFRESH_COOKIE_NAME].value
+
+        self.client.credentials(
+            HTTP_AUTHORIZATION=f"Bearer {first_tokens.data['access']}",
+        )
+        self.client.cookies[settings.JWT_REFRESH_COOKIE_NAME] = second_refresh
+        mismatched_logout_response = self.post_with_csrf(
+            reverse('api_logout'),
+        )
+        self.client.cookies[settings.JWT_REFRESH_COOKIE_NAME] = first_refresh
+        response = self.post_with_csrf(
+            reverse('api_logout'),
+        )
+
+        self.assertEqual(mismatched_logout_response.status_code, 401)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.cookies[settings.JWT_REFRESH_COOKIE_NAME]['max-age'],
+            0,
+        )
+        first_session = UserSession.objects.get(jwt_session_id=first_session_id)
+        second_session = UserSession.objects.get(
+            jwt_session_id=AccessToken(second_tokens.data['access'])['sid'],
+        )
+        self.assertTrue(first_session.is_revoked)
+        self.assertIsNotNone(first_session.revoked_at)
+        self.assertFalse(second_session.is_revoked)
+        self.assertTrue(
+            BlacklistedToken.objects.filter(
+                token__token=first_refresh,
+            ).exists()
+        )
+        self.assertFalse(
+            BlacklistedToken.objects.filter(
+                token__token=second_refresh,
+            ).exists()
+        )
+
+        access_reuse_response = self.client.post(reverse('api_logout'), format='json')
+        self.client.cookies[settings.JWT_REFRESH_COOKIE_NAME] = first_refresh
+        refresh_reuse_response = self.post_with_csrf(reverse('token_refresh'))
+        self.assertEqual(access_reuse_response.status_code, 401)
+        self.assertEqual(refresh_reuse_response.status_code, 401)
+
+    def test_logout_requires_csrf_token(self):
+        tokens = self.obtain_tokens()
+        refresh_token = tokens.cookies[settings.JWT_REFRESH_COOKIE_NAME].value
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {tokens.data['access']}")
+
+        response = self.client.post(reverse('api_logout'), format='json')
+
+        self.assertEqual(response.status_code, 403)
+        self.assertFalse(
+            BlacklistedToken.objects.filter(token__token=refresh_token).exists()
+        )
+
+    def test_refresh_and_verify_reject_revoked_session(self):
+        token_response = self.obtain_tokens()
+        self.client.cookies[settings.JWT_REFRESH_COOKIE_NAME] = (
+            token_response.cookies[settings.JWT_REFRESH_COOKIE_NAME].value
+        )
+        UserSession.objects.update(
+            is_revoked=True,
+            revoked_at=timezone.now(),
+        )
+
+        refresh_response = self.post_with_csrf(reverse('token_refresh'))
+        verify_response = self.client.post(
+            reverse('token_verify'),
+            {'token': token_response.data['access']},
+            format='json',
+        )
+
+        self.assertEqual(refresh_response.status_code, 401)
+        self.assertEqual(verify_response.status_code, 401)
+
+    def test_verify_endpoint_accepts_valid_access_token(self):
+        token_response = self.obtain_tokens()
+
+        response = self.client.post(
+            reverse('token_verify'),
+            {'token': token_response.data['access']},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, 200)
+
+    def test_verify_endpoint_rejects_expired_access_token(self):
+        expired_token = AccessToken.for_user(get_user_model().objects.get(username='jwt-user'))
+        expired_token.set_exp(from_time=timezone.now() - timedelta(minutes=6))
+
+        response = self.client.post(
+            reverse('token_verify'),
+            {'token': str(expired_token)},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, 401)
+
+
+class MascotaApiTests(TestCase):
+    def setUp(self):
+        get_user_model().objects.create_user(
+            username='api-user',
+            password='ClaveSegura123!',
+        )
+        self.client = APIClient(enforce_csrf_checks=True)
+        csrf_response = self.client.get(reverse('api_csrf'))
+        csrf_token = csrf_response.cookies[settings.CSRF_COOKIE_NAME].value
+        token_response = self.client.post(
+            reverse('token_obtain_pair'),
+            {'username': 'api-user', 'password': 'ClaveSegura123!'},
+            format='json',
+            HTTP_X_CSRFTOKEN=csrf_token,
+        )
+        self.access_token = token_response.data['access']
+
+    def authenticate(self):
+        self.client.credentials(
+            HTTP_AUTHORIZATION=f'Bearer {self.access_token}',
+        )
+
+    def test_mascota_api_requires_access_token(self):
+        response = self.client.get(reverse('api_mascota_list'))
+        self.assertEqual(response.status_code, 401)
+
+        self.client.credentials(HTTP_AUTHORIZATION='Bearer invalid-token')
+        response = self.client.get(reverse('api_mascota_list'))
+        self.assertEqual(response.status_code, 401)
+
+    def test_mascota_api_supports_get_post_put_and_delete(self):
+        self.authenticate()
+        list_url = reverse('api_mascota_list')
+
+        create_response = self.client.post(
+            list_url,
+            valid_mascota_data(),
+            format='json',
+        )
+        self.assertEqual(create_response.status_code, 201)
+        mascota_id = create_response.data['id']
+        detail_url = reverse('api_mascota_detail', args=[mascota_id])
+        self.assertTrue(Mascota.objects.filter(pk=mascota_id).exists())
+
+        list_response = self.client.get(list_url)
+        self.assertEqual(list_response.status_code, 200)
+        self.assertEqual(len(list_response.data), 1)
+
+        detail_response = self.client.get(detail_url)
+        self.assertEqual(detail_response.status_code, 200)
+        self.assertEqual(detail_response.data['nombre'], 'Luna')
+
+        updated_data = valid_mascota_data()
+        updated_data['nombre'] = 'Luna Nueva'
+        update_response = self.client.put(
+            detail_url,
+            updated_data,
+            format='json',
+        )
+        self.assertEqual(update_response.status_code, 200)
+        mascota = Mascota.objects.get(pk=mascota_id)
+        self.assertEqual(mascota.nombre, 'Luna Nueva')
+
+        delete_response = self.client.delete(detail_url)
+        self.assertEqual(delete_response.status_code, 204)
+        self.assertFalse(Mascota.objects.filter(pk=mascota_id).exists())
+
+    def test_mascota_api_returns_validation_and_not_found_errors(self):
+        self.authenticate()
+        invalid_data = valid_mascota_data()
+        invalid_data['edad'] = 0
+
+        invalid_response = self.client.post(
+            reverse('api_mascota_list'),
+            invalid_data,
+            format='json',
+        )
+        self.assertEqual(invalid_response.status_code, 400)
+        self.assertFalse(Mascota.objects.exists())
+
+        missing_response = self.client.get(
+            reverse('api_mascota_detail', args=[9999]),
+        )
+        self.assertEqual(missing_response.status_code, 404)
+
+
 class MascotaModelTest(TestCase):
     def create_test_user(self):
         return get_user_model().objects.create_user(
             username='veterinario',
             password='ClaveSegura123!',
+        )
+
+    def force_login_with_registered_session(self):
+        user = self.create_test_user()
+        self.client.force_login(user)
+        UserSession.objects.create(
+            user=user,
+            django_session_key=self.client.session.session_key,
+            expires_at=timezone.now() + timedelta(seconds=settings.SESSION_COOKIE_AGE),
         )
 
     def test_mascota_form_valid(self):
@@ -45,7 +411,7 @@ class MascotaModelTest(TestCase):
         self.assertTrue(form.is_valid(), form.errors)
 
     def test_create_view_creates_pet(self):
-        self.client.force_login(self.create_test_user())
+        self.force_login_with_registered_session()
         response = self.client.post(
             reverse('mascota_create'),
             {
@@ -164,7 +530,7 @@ class MascotaModelTest(TestCase):
                 self.assertIn(field, form.errors)
 
     def test_form_displays_field_limits(self):
-        self.client.force_login(self.create_test_user())
+        self.force_login_with_registered_session()
         response = self.client.get(reverse('mascota_create'))
 
         self.assertContains(response, 'Máximo 20 caracteres.', count=5)
@@ -173,7 +539,7 @@ class MascotaModelTest(TestCase):
         self.assertContains(response, 'Peso permitido: de 0,1 a 100 kg.')
 
     def test_update_and_delete_view(self):
-        self.client.force_login(self.create_test_user())
+        self.force_login_with_registered_session()
         mascota = Mascota.objects.create(
             nombre='Nina',
             especie='Conejo',
@@ -208,20 +574,50 @@ class MascotaModelTest(TestCase):
         self.assertEqual(delete_response.status_code, 302)
         self.assertFalse(Mascota.objects.filter(pk=mascota.pk).exists())
 
-    def test_login_generates_token_without_displaying_it(self):
-        user = self.create_test_user()
+    def test_html_delete_requires_post_and_get_only_shows_confirmation(self):
+        self.force_login_with_registered_session()
+        mascota = Mascota.objects.create(
+            nombre='Nina',
+            especie='Conejo',
+            raza='Mini Lop',
+            edad=1,
+            peso=1.2,
+            propietario='Sofía Castro',
+            telefono='912345678',
+            correo='sofia@example.com',
+        )
+        delete_url = reverse('mascota_delete', args=[mascota.pk])
+
+        confirmation_response = self.client.get(delete_url)
+        self.assertEqual(confirmation_response.status_code, 200)
+        self.assertTrue(Mascota.objects.filter(pk=mascota.pk).exists())
+
+        delete_method_response = self.client.delete(delete_url)
+        self.assertEqual(delete_method_response.status_code, 405)
+        self.assertTrue(Mascota.objects.filter(pk=mascota.pk).exists())
+
+        post_response = self.client.post(delete_url)
+        self.assertEqual(post_response.status_code, 302)
+        self.assertFalse(Mascota.objects.filter(pk=mascota.pk).exists())
+
+    def test_login_creates_django_session(self):
+        self.create_test_user()
         response = self.client.post(
             reverse('login'),
             {'username': 'veterinario', 'password': 'ClaveSegura123!'},
         )
 
         self.assertRedirects(response, reverse('home'))
-        token = Token.objects.get(user=user)
-        self.assertNotIn(token.key, response.content.decode())
         self.assertTrue('_auth_user_id' in self.client.session)
+        session_record = UserSession.objects.get(
+            django_session_key=self.client.session.session_key,
+        )
+        self.assertEqual(session_record.user.username, 'veterinario')
+        self.assertGreater(session_record.expires_at, timezone.now())
+        self.assertEqual(response.cookies['sessionid']['max-age'], 60 * 60 * 24 * 14)
 
-    def test_invalid_login_does_not_create_token(self):
-        user = self.create_test_user()
+    def test_invalid_login_does_not_create_session(self):
+        self.create_test_user()
         response = self.client.post(
             reverse('login'),
             {'username': 'veterinario', 'password': 'incorrecta'},
@@ -229,7 +625,7 @@ class MascotaModelTest(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.context['form'].non_field_errors())
-        self.assertFalse(Token.objects.filter(user=user).exists())
+        self.assertNotIn('_auth_user_id', self.client.session)
 
     def test_mascota_views_require_login(self):
         mascota = Mascota.objects.create(
@@ -254,13 +650,57 @@ class MascotaModelTest(TestCase):
                 response = self.client.get(url)
                 self.assertRedirects(response, f"{reverse('login')}?next={url}")
 
-    def test_logout_revokes_token(self):
+    def test_authenticated_user_without_registered_session_is_redirected(self):
+        self.client.force_login(self.create_test_user())
+
+        response = self.client.get(reverse('mascota_list'))
+
+        self.assertRedirects(
+            response,
+            f"{reverse('login')}?next={reverse('mascota_list')}",
+        )
+        login_response = self.client.get(response.url)
+        self.assertEqual(login_response.status_code, 200)
+
+    def test_revoked_or_expired_session_is_redirected_to_login(self):
         user = self.create_test_user()
-        self.client.force_login(user)
-        token = Token.objects.create(user=user)
+        cases = [
+            ('revoked', timezone.now() + timedelta(days=1), True),
+            ('expired', timezone.now() - timedelta(seconds=1), False),
+        ]
+        for label, expires_at, is_revoked in cases:
+            with self.subTest(session_status=label):
+                client = self.client_class()
+                client.force_login(user)
+                UserSession.objects.create(
+                    user=user,
+                    django_session_key=client.session.session_key,
+                    expires_at=expires_at,
+                    is_revoked=is_revoked,
+                    revoked_at=timezone.now() if is_revoked else None,
+                )
+
+                response = client.get(reverse('mascota_list'))
+
+                self.assertRedirects(
+                    response,
+                    f"{reverse('login')}?next={reverse('mascota_list')}",
+                )
+
+    def test_logout_ends_django_session(self):
+        self.create_test_user()
+        self.client.post(
+            reverse('login'),
+            {'username': 'veterinario', 'password': 'ClaveSegura123!'},
+        )
+        session_record = UserSession.objects.get(
+            django_session_key=self.client.session.session_key,
+        )
 
         response = self.client.post(reverse('logout'))
 
         self.assertRedirects(response, reverse('home'))
-        self.assertFalse(Token.objects.filter(pk=token.pk).exists())
         self.assertNotIn('_auth_user_id', self.client.session)
+        session_record.refresh_from_db()
+        self.assertTrue(session_record.is_revoked)
+        self.assertIsNotNone(session_record.revoked_at)
