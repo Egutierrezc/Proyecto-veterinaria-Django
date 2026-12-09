@@ -1,16 +1,14 @@
 from datetime import timedelta
 
 from django.conf import settings
-
+from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.urls import reverse
-from django.contrib.auth import get_user_model
 from django.utils import timezone
 from rest_framework.exceptions import AuthenticationFailed
 from rest_framework.test import APIClient, APIRequestFactory
-from rest_framework_simplejwt.tokens import AccessToken
-
 from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
+from rest_framework_simplejwt.tokens import AccessToken
 
 from .forms import MascotaForm
 from .jwt_authentication import ActiveSessionJWTAuthentication
@@ -322,6 +320,22 @@ class MascotaApiTests(TestCase):
         response = self.client.get(reverse('api_mascota_list'))
         self.assertEqual(response.status_code, 401)
 
+    def test_mascota_api_rejects_unauthenticated_write_and_delete(self):
+        mascota = Mascota.objects.create(**valid_mascota_data())
+        list_url = reverse('api_mascota_list')
+        detail_url = reverse('api_mascota_detail', args=[mascota.pk])
+
+        self.assertEqual(
+            self.client.post(list_url, valid_mascota_data(), format='json').status_code,
+            401,
+        )
+        self.assertEqual(
+            self.client.put(detail_url, valid_mascota_data(), format='json').status_code,
+            401,
+        )
+        self.assertEqual(self.client.delete(detail_url).status_code, 401)
+        self.assertTrue(Mascota.objects.filter(pk=mascota.pk).exists())
+
     def test_mascota_api_supports_get_post_put_and_delete(self):
         self.authenticate()
         list_url = reverse('api_mascota_list')
@@ -376,6 +390,23 @@ class MascotaApiTests(TestCase):
             reverse('api_mascota_detail', args=[9999]),
         )
         self.assertEqual(missing_response.status_code, 404)
+
+    def test_mascota_api_returns_errors_on_invalid_update_and_missing_delete(self):
+        self.authenticate()
+        mascota = Mascota.objects.create(**valid_mascota_data())
+        detail_url = reverse('api_mascota_detail', args=[mascota.pk])
+        missing_url = reverse('api_mascota_detail', args=[9999])
+
+        invalid_update = valid_mascota_data()
+        invalid_update['peso'] = '500.00'
+        put_invalid_response = self.client.put(detail_url, invalid_update, format='json')
+        self.assertEqual(put_invalid_response.status_code, 400)
+
+        put_missing_response = self.client.put(missing_url, valid_mascota_data(), format='json')
+        self.assertEqual(put_missing_response.status_code, 404)
+
+        delete_missing_response = self.client.delete(missing_url)
+        self.assertEqual(delete_missing_response.status_code, 404)
 
 
 class MascotaModelTest(TestCase):

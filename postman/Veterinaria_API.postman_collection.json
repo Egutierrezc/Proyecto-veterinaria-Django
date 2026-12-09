@@ -1,0 +1,270 @@
+{
+  "info": {
+    "_postman_id": "9f3b8c12-4d21-4a7e-9c10-veterinaria2026",
+    "name": "API Clínica Veterinaria - Mascotas (JWT)",
+    "description": "Colección oficial para probar los endpoints REST de /api/mascotas/ protegidos con JWT.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "base_url", "value": "http://127.0.0.1:8000" },
+    { "key": "csrf_token", "value": "" },
+    { "key": "access_token", "value": "" },
+    { "key": "mascota_id", "value": "1" }
+  ],
+  "item": [
+    {
+      "name": "0. Autenticación JWT",
+      "item": [
+        {
+          "name": "0.1 Obtener Cookie CSRF",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const csrf = pm.cookies.get('csrftoken');",
+                  "if (csrf) { pm.collectionVariables.set('csrf_token', csrf); }"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/csrf/",
+              "host": ["{{base_url}}"],
+              "path": ["api", "csrf", ""]
+            }
+          }
+        },
+        {
+          "name": "0.2 Obtener Access Token (Login)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Login exitoso (200)', function () { pm.response.to.have.status(200); });",
+                  "const jsonData = pm.response.json();",
+                  "if (jsonData.access) { pm.collectionVariables.set('access_token', jsonData.access); }"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-CSRFToken", "value": "{{csrf_token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"admin\",\n  \"password\": \"tu_password\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/token/",
+              "host": ["{{base_url}}"],
+              "path": ["api", "token", ""]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "1. Mascotas CRUD",
+      "item": [
+        {
+          "name": "Listar mascotas (GET)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{access_token}}", "type": "string" }]
+            },
+            "method": "GET",
+            "header": [{ "key": "Accept", "value": "application/json" }],
+            "url": {
+              "raw": "{{base_url}}/api/mascotas/",
+              "host": ["{{base_url}}"],
+              "path": ["api", "mascotas", ""]
+            }
+          },
+          "response": [
+            {
+              "name": "200 OK - Listado exitoso",
+              "status": "OK",
+              "code": 200,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "[\n  {\n    \"id\": 1,\n    \"nombre\": \"Luna\",\n    \"especie\": \"Perro\",\n    \"raza\": \"Labrador\",\n    \"edad\": 4,\n    \"peso\": \"18.50\",\n    \"propietario\": \"Ana Torres\",\n    \"telefono\": \"+56912345678\",\n    \"correo\": \"ana@example.com\",\n    \"observaciones\": \"Vacunada y en buen estado.\",\n    \"fecha_creacion\": \"2026-12-09T15:00:00-03:00\"\n  }\n]"
+            },
+            {
+              "name": "401 Unauthorized - Sin token",
+              "status": "Unauthorized",
+              "code": 401,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"detail\": \"Las credenciales de autenticación no se proveyeron.\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Crear mascota (POST)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "  const data = pm.response.json();",
+                  "  pm.collectionVariables.set('mascota_id', data.id);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{access_token}}", "type": "string" }]
+            },
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Accept", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nombre\": \"Luna\",\n  \"especie\": \"Perro\",\n  \"raza\": \"Labrador\",\n  \"edad\": 4,\n  \"peso\": \"18.50\",\n  \"propietario\": \"Ana Torres\",\n  \"telefono\": \"+56912345678\",\n  \"correo\": \"ana@example.com\",\n  \"observaciones\": \"Vacunada y en buen estado.\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/mascotas/",
+              "host": ["{{base_url}}"],
+              "path": ["api", "mascotas", ""]
+            }
+          },
+          "response": [
+            {
+              "name": "201 Created - Mascota registrada",
+              "status": "Created",
+              "code": 201,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"id\": 1,\n  \"nombre\": \"Luna\",\n  \"especie\": \"Perro\",\n  \"raza\": \"Labrador\",\n  \"edad\": 4,\n  \"peso\": \"18.50\",\n  \"propietario\": \"Ana Torres\",\n  \"telefono\": \"+56912345678\",\n  \"correo\": \"ana@example.com\",\n  \"observaciones\": \"Vacunada y en buen estado.\",\n  \"fecha_creacion\": \"2026-12-09T15:00:00-03:00\"\n}"
+            },
+            {
+              "name": "400 Bad Request - Error de validación",
+              "status": "Bad Request",
+              "code": 400,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"edad\": [\"La edad debe estar entre 1 y 20 años.\"]\n}"
+            }
+          ]
+        },
+        {
+          "name": "Consultar mascota por ID (GET)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{access_token}}", "type": "string" }]
+            },
+            "method": "GET",
+            "header": [{ "key": "Accept", "value": "application/json" }],
+            "url": {
+              "raw": "{{base_url}}/api/mascotas/{{mascota_id}}/",
+              "host": ["{{base_url}}"],
+              "path": ["api", "mascotas", "{{mascota_id}}", ""]
+            }
+          },
+          "response": [
+            {
+              "name": "200 OK - Detalle de mascota",
+              "status": "OK",
+              "code": 200,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"id\": 1,\n  \"nombre\": \"Luna\",\n  \"especie\": \"Perro\",\n  \"raza\": \"Labrador\",\n  \"edad\": 4,\n  \"peso\": \"18.50\",\n  \"propietario\": \"Ana Torres\",\n  \"telefono\": \"+56912345678\",\n  \"correo\": \"ana@example.com\",\n  \"observaciones\": \"Vacunada y en buen estado.\",\n  \"fecha_creacion\": \"2026-12-09T15:00:00-03:00\"\n}"
+            },
+            {
+              "name": "404 Not Found - ID inexistente",
+              "status": "Not Found",
+              "code": 404,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"detail\": \"No Mascota matches the given query.\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Actualizar mascota (PUT)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{access_token}}", "type": "string" }]
+            },
+            "method": "PUT",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Accept", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nombre\": \"Luna Nueva\",\n  \"especie\": \"Perro\",\n  \"raza\": \"Labrador\",\n  \"edad\": 5,\n  \"peso\": \"19.20\",\n  \"propietario\": \"Ana Torres\",\n  \"telefono\": \"+56912345678\",\n  \"correo\": \"ana@example.com\",\n  \"observaciones\": \"Control anual al día.\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/mascotas/{{mascota_id}}/",
+              "host": ["{{base_url}}"],
+              "path": ["api", "mascotas", "{{mascota_id}}", ""]
+            }
+          },
+          "response": [
+            {
+              "name": "200 OK - Mascota actualizada",
+              "status": "OK",
+              "code": 200,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"id\": 1,\n  \"nombre\": \"Luna Nueva\",\n  \"especie\": \"Perro\",\n  \"raza\": \"Labrador\",\n  \"edad\": 5,\n  \"peso\": \"19.20\",\n  \"propietario\": \"Ana Torres\",\n  \"telefono\": \"+56912345678\",\n  \"correo\": \"ana@example.com\",\n  \"observaciones\": \"Control anual al día.\",\n  \"fecha_creacion\": \"2026-12-09T15:00:00-03:00\"\n}"
+            },
+            {
+              "name": "400 Bad Request - Datos inválidos",
+              "status": "Bad Request",
+              "code": 400,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"peso\": [\"El peso debe estar entre 0,1 y 100 kg.\"]\n}"
+            }
+          ]
+        },
+        {
+          "name": "Eliminar mascota (DELETE)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{access_token}}", "type": "string" }]
+            },
+            "method": "DELETE",
+            "header": [{ "key": "Accept", "value": "application/json" }],
+            "url": {
+              "raw": "{{base_url}}/api/mascotas/{{mascota_id}}/",
+              "host": ["{{base_url}}"],
+              "path": ["api", "mascotas", "{{mascota_id}}", ""]
+            }
+          },
+          "response": [
+            {
+              "name": "204 No Content - Eliminada",
+              "status": "No Content",
+              "code": 204,
+              "header": [],
+              "body": ""
+            },
+            {
+              "name": "404 Not Found - ID inexistente",
+              "status": "Not Found",
+              "code": 404,
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"detail\": \"No Mascota matches the given query.\"\n}"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

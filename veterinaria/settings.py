@@ -19,6 +19,7 @@ INSTALLED_APPS = [
     'rest_framework',
     'rest_framework_simplejwt',
     'rest_framework_simplejwt.token_blacklist',
+    'drf_spectacular',
     'mascotas',
 ]
 
@@ -58,6 +59,34 @@ REST_FRAMEWORK = {
     'DEFAULT_PERMISSION_CLASSES': [
         'rest_framework.permissions.IsAuthenticated',
     ],
+    'DEFAULT_SCHEMA_CLASS': 'drf_spectacular.openapi.AutoSchema',
+}
+
+SPECTACULAR_SETTINGS = {
+    'TITLE': 'API Clínica Veterinaria PetCare',
+    'DESCRIPTION': (
+        'API REST para la gestión de pacientes (mascotas) de la clínica veterinaria.\n\n'
+        '### Cómo autorizarse con el Access Token\n'
+        '1. Obtén primero una cookie CSRF llamando a `GET /api/csrf/`.\n'
+        '2. Inicia sesión enviando `username` y `password` a `POST /api/token/` (incluyendo el header `X-CSRFToken`).\n'
+        '3. Copia el valor del campo `access` devuelto en la respuesta.\n'
+        '4. Haz clic en el botón **Authorize** (arriba a la derecha), ingresa `Bearer <tu_access_token>` '
+        'y confirma para probar los endpoints protegidos de `/api/mascotas/`.'
+    ),
+    'VERSION': '1.0.0',
+    'SERVE_INCLUDE_SCHEMA': False,
+    'COMPONENT_SPLIT_REQUEST': True,
+    'APPEND_COMPONENTS': {
+        'securitySchemes': {
+            'BearerAuth': {
+                'type': 'http',
+                'scheme': 'bearer',
+                'bearerFormat': 'JWT',
+                'description': 'Introduce el Access Token JWT obtenido en /api/token/',
+            }
+        }
+    },
+    'SECURITY': [{'BearerAuth': []}],
 }
 
 SIMPLE_JWT = {
