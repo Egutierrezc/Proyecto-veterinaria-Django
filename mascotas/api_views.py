@@ -27,9 +27,7 @@ EJEMPLO_MASCOTA_REQUEST = OpenApiExample(
         'raza': 'Labrador',
         'edad': 4,
         'peso': '18.50',
-        'propietario': 'Ana Torres',
         'telefono': '+56912345678',
-        'correo': 'ana@example.com',
         'observaciones': 'Vacunada y en buen estado.',
     },
     request_only=True,
@@ -83,7 +81,7 @@ def csrf_cookie(request):
     post=extend_schema(
         tags=['Mascotas'],
         summary='Registrar una nueva mascota',
-        description='Crea un nuevo registro de mascota validando formato de texto, rangos de edad/peso y teléfono.',
+        description='Crea una mascota asociada a la cuenta autenticada y valida formato de texto, edad, peso y teléfono.',
         request=MascotaSerializer,
         examples=[EJEMPLO_MASCOTA_REQUEST],
         responses={
@@ -102,9 +100,14 @@ def csrf_cookie(request):
     ),
 )
 class MascotaListCreateAPIView(ListCreateAPIView):
-    queryset = Mascota.objects.all()
     serializer_class = MascotaSerializer
     permission_classes = [IsAuthenticated]
+
+    def get_queryset(self):
+        return Mascota.objects.filter(propietario=self.request.user)
+
+    def perform_create(self, serializer):
+        serializer.save(propietario=self.request.user)
 
 
 @extend_schema_view(
@@ -195,7 +198,9 @@ class MascotaListCreateAPIView(ListCreateAPIView):
     ),
 )
 class MascotaDetailAPIView(RetrieveUpdateDestroyAPIView):
-    queryset = Mascota.objects.all()
     serializer_class = MascotaSerializer
     permission_classes = [IsAuthenticated]
     http_method_names = ['get', 'put', 'delete', 'head', 'options']
+
+    def get_queryset(self):
+        return Mascota.objects.filter(propietario=self.request.user)

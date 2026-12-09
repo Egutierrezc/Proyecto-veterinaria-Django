@@ -40,8 +40,12 @@ def main():
 
         print('Mascotas registradas:')
         cur.execute(
-            'SELECT id, nombre, especie, propietario, correo '
-            'FROM mascotas_mascota ORDER BY id'
+            'SELECT m.id, m.nombre, m.especie, '
+            'COALESCE(NULLIF(TRIM(CONCAT(u.first_name, " ", u.last_name)), ""), u.username), '
+            'u.email '
+            'FROM mascotas_mascota m '
+            'JOIN auth_user u ON m.propietario_id = u.id '
+            'ORDER BY m.id'
         )
         mascotas = cur.fetchall()
         if not mascotas:

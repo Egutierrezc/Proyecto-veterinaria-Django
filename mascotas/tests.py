@@ -10,7 +10,7 @@ from rest_framework.test import APIClient, APIRequestFactory
 from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
 from rest_framework_simplejwt.tokens import AccessToken
 
-from .forms import MascotaForm
+from .forms import MascotaForm, RegistroForm
 from .jwt_authentication import ActiveSessionJWTAuthentication
 from .models import Mascota, UserSession
 
@@ -22,9 +22,7 @@ def valid_mascota_data():
         'raza': 'Labrador',
         'edad': 4,
         'peso': 18.5,
-        'propietario': 'Ana Torres',
         'telefono': '+56912345678',
-        'correo': 'ana123@example.com',
         'observaciones': 'Vacunada y en buen estado.',
     }
 
@@ -292,9 +290,12 @@ class JwtAuthenticationTests(TestCase):
 
 class MascotaApiTests(TestCase):
     def setUp(self):
-        get_user_model().objects.create_user(
+        self.user = get_user_model().objects.create_user(
             username='api-user',
             password='ClaveSegura123!',
+            first_name='Ana',
+            last_name='Torres',
+            email='ana@example.com',
         )
         self.client = APIClient(enforce_csrf_checks=True)
         csrf_response = self.client.get(reverse('api_csrf'))
@@ -321,7 +322,10 @@ class MascotaApiTests(TestCase):
         self.assertEqual(response.status_code, 401)
 
     def test_mascota_api_rejects_unauthenticated_write_and_delete(self):
-        mascota = Mascota.objects.create(**valid_mascota_data())
+        mascota = Mascota.objects.create(
+            propietario=self.user,
+            **valid_mascota_data(),
+        )
         list_url = reverse('api_mascota_list')
         detail_url = reverse('api_mascota_detail', args=[mascota.pk])
 
@@ -339,16 +343,23 @@ class MascotaApiTests(TestCase):
     def test_mascota_api_supports_get_post_put_and_delete(self):
         self.authenticate()
         list_url = reverse('api_mascota_list')
+        data = valid_mascota_data()
+        data['propietario'] = 'Otro usuario'
+        data['correo'] = 'otro@example.com'
 
         create_response = self.client.post(
             list_url,
-            valid_mascota_data(),
+            data,
             format='json',
         )
         self.assertEqual(create_response.status_code, 201)
         mascota_id = create_response.data['id']
+        self.assertEqual(create_response.data['propietario'], 'Ana Torres')
+        self.assertEqual(create_response.data['correo'], 'ana@example.com')
         detail_url = reverse('api_mascota_detail', args=[mascota_id])
-        self.assertTrue(Mascota.objects.filter(pk=mascota_id).exists())
+        self.assertTrue(
+            Mascota.objects.filter(pk=mascota_id, propietario=self.user).exists()
+        )
 
         list_response = self.client.get(list_url)
         self.assertEqual(list_response.status_code, 200)
@@ -373,6 +384,29 @@ class MascotaApiTests(TestCase):
         self.assertEqual(delete_response.status_code, 204)
         self.assertFalse(Mascota.objects.filter(pk=mascota_id).exists())
 
+    def test_mascota_api_only_exposes_the_authenticated_owners_records(self):
+        other_user = get_user_model().objects.create_user(
+            username='otro-dueno',
+            first_name='Luis',
+            last_name='Pérez',
+            email='luis@example.com',
+            password='ClaveSegura123!',
+        )
+        other_mascota = Mascota.objects.create(
+            propietario=other_user,
+            **valid_mascota_data(),
+        )
+        self.authenticate()
+
+        list_response = self.client.get(reverse('api_mascota_list'))
+        detail_response = self.client.get(
+            reverse('api_mascota_detail', args=[other_mascota.pk])
+        )
+
+        self.assertEqual(list_response.status_code, 200)
+        self.assertEqual(list_response.data, [])
+        self.assertEqual(detail_response.status_code, 404)
+
     def test_mascota_api_returns_validation_and_not_found_errors(self):
         self.authenticate()
         invalid_data = valid_mascota_data()
@@ -393,7 +427,10 @@ class MascotaApiTests(TestCase):
 
     def test_mascota_api_returns_errors_on_invalid_update_and_missing_delete(self):
         self.authenticate()
-        mascota = Mascota.objects.create(**valid_mascota_data())
+        mascota = Mascota.objects.create(
+            propietario=self.user,
+            **valid_mascota_data(),
+        )
         detail_url = reverse('api_mascota_detail', args=[mascota.pk])
         missing_url = reverse('api_mascota_detail', args=[9999])
 
@@ -414,6 +451,9 @@ class MascotaModelTest(TestCase):
         return get_user_model().objects.create_user(
             username='veterinario',
             password='ClaveSegura123!',
+            first_name='Sofía',
+            last_name='Castro',
+            email='sofia@example.com',
         )
 
     def force_login_with_registered_session(self):
@@ -424,25 +464,47 @@ class MascotaModelTest(TestCase):
             django_session_key=self.client.session.session_key,
             expires_at=timezone.now() + timedelta(seconds=settings.SESSION_COOKIE_AGE),
         )
+        return user
 
     def test_mascota_form_valid(self):
-        form = MascotaForm(
-            {
-                'nombre': 'Luna',
-                'especie': 'Perro',
-                'raza': 'Labrador',
-                'edad': 4,
-                'peso': 18.5,
-                'propietario': 'Ana Torres',
-                'telefono': '+56912345678',
-                'correo': 'ana@example.com',
-                'observaciones': 'Vacunada y en buen estado.',
-            }
-        )
+        form = MascotaForm(valid_mascota_data())
         self.assertTrue(form.is_valid(), form.errors)
+        self.assertNotIn('propietario', form.fields)
+        self.assertNotIn('correo', form.fields)
+
+    def test_registration_validates_username_and_account_names(self):
+        form = RegistroForm()
+        self.assertEqual(form.fields['username'].min_length, 3)
+        self.assertEqual(form.fields['username'].max_length, 30)
+        self.assertEqual(form.fields['username'].widget.attrs['maxlength'], '30')
+        self.assertEqual(form.fields['email'].max_length, 30)
+        self.assertEqual(form.fields['email'].widget.attrs['maxlength'], '30')
+
+        valid_data = {
+            'username': 'ana01',
+            'first_name': 'Ana',
+            'last_name': 'Pérez',
+            'email': 'ana@example.com',
+            'password1': 'ClaveSegura9284!',
+            'password2': 'ClaveSegura9284!',
+        }
+        for field, value in (
+            ('username', 'ab'),
+            ('username', 'a' * 31),
+            ('first_name', 'Ana2'),
+            ('last_name', 'Pérez2'),
+            ('email', 'correo-invalido'),
+            ('email', 'a' * 22 + '@test.com'),
+        ):
+            with self.subTest(field=field, value=value):
+                data = valid_data.copy()
+                data[field] = value
+                form = RegistroForm(data)
+                self.assertFalse(form.is_valid())
+                self.assertIn(field, form.errors)
 
     def test_create_view_creates_pet(self):
-        self.force_login_with_registered_session()
+        user = self.force_login_with_registered_session()
         response = self.client.post(
             reverse('mascota_create'),
             {
@@ -451,14 +513,13 @@ class MascotaModelTest(TestCase):
                 'raza': 'Siames',
                 'edad': 2,
                 'peso': 4.5,
-                'propietario': 'Luis Pérez',
                 'telefono': '987654321',
-                'correo': 'luis@example.com',
                 'observaciones': 'Necesita control mensual.',
             },
         )
         self.assertEqual(response.status_code, 302)
-        self.assertTrue(Mascota.objects.filter(nombre='Milo').exists())
+        mascota = Mascota.objects.get(nombre='Milo')
+        self.assertEqual(mascota.propietario, user)
 
     def test_rejects_short_phone_number(self):
         form = MascotaForm(
@@ -468,9 +529,7 @@ class MascotaModelTest(TestCase):
                 'raza': 'Callejero',
                 'edad': 3,
                 'peso': 12,
-                'propietario': 'Pedro Díaz',
                 'telefono': '1234',
-                'correo': 'pedro@example.com',
                 'observaciones': 'Revisión anual.',
             }
         )
@@ -485,26 +544,21 @@ class MascotaModelTest(TestCase):
                 'raza': 'Labrador7',
                 'edad': 3,
                 'peso': 18,
-                'propietario': 'Ana2',
                 'telefono': '+56912345678',
-                'correo': 'ana@example.com',
                 'observaciones': 'Vacunada.',
             }
         )
         self.assertFalse(form.is_valid())
         self.assertIn('nombre', form.errors)
         self.assertIn('raza', form.errors)
-        self.assertIn('propietario', form.errors)
 
     def test_rejects_disallowed_characters_and_species(self):
         invalid_values = [
             ('nombre', 'Luna!'),
             ('raza', 'Raza_1'),
-            ('propietario', 'Ana2'),
             ('especie', 'Dinosaurio'),
             ('telefono', '+56+912345678'),
             ('telefono', '1234567abc'),
-            ('correo', 'correo-invalido'),
         ]
 
         for field, value in invalid_values:
@@ -546,9 +600,7 @@ class MascotaModelTest(TestCase):
         invalid_values = [
             ('nombre', 'L' * 21),
             ('raza', 'R' * 21),
-            ('propietario', 'A' * 21),
             ('telefono', '1' * 21),
-            ('correo', 'abcdefghijklmnop@x.co'),
             ('observaciones', 'a' * 501),
         ]
 
@@ -564,22 +616,21 @@ class MascotaModelTest(TestCase):
         self.force_login_with_registered_session()
         response = self.client.get(reverse('mascota_create'))
 
-        self.assertContains(response, 'Máximo 20 caracteres.', count=5)
+        self.assertContains(response, 'Máximo 20 caracteres.', count=3)
         self.assertContains(response, 'Máximo 500 caracteres.')
         self.assertContains(response, 'Edad máxima: 20 años.')
         self.assertContains(response, 'Peso permitido: de 0,1 a 100 kg.')
 
     def test_update_and_delete_view(self):
-        self.force_login_with_registered_session()
+        user = self.force_login_with_registered_session()
         mascota = Mascota.objects.create(
             nombre='Nina',
             especie='Conejo',
             raza='Mini Lop',
             edad=1,
             peso=1.2,
-            propietario='Sofía Castro',
+            propietario=user,
             telefono='912345678',
-            correo='sofia@example.com',
             observaciones='Muy tranquila.',
         )
 
@@ -591,9 +642,7 @@ class MascotaModelTest(TestCase):
                 'raza': 'Mini Lop',
                 'edad': 2,
                 'peso': 1.5,
-                'propietario': 'Sofía Castro',
                 'telefono': '912345678',
-                'correo': 'sofia@example.com',
                 'observaciones': 'Muy tranquila y saludable.',
             },
         )
@@ -605,17 +654,46 @@ class MascotaModelTest(TestCase):
         self.assertEqual(delete_response.status_code, 302)
         self.assertFalse(Mascota.objects.filter(pk=mascota.pk).exists())
 
+    def test_users_only_see_and_manage_their_own_pets(self):
+        owner = self.force_login_with_registered_session()
+        other_owner = get_user_model().objects.create_user(
+            username='otro-dueno',
+            first_name='Luis',
+            last_name='Pérez',
+            email='luis@example.com',
+            password='ClaveSegura123!',
+        )
+        other_mascota = Mascota.objects.create(
+            propietario=other_owner,
+            **valid_mascota_data(),
+        )
+
+        list_response = self.client.get(reverse('mascota_list'))
+        update_response = self.client.get(
+            reverse('mascota_update', args=[other_mascota.pk])
+        )
+        delete_response = self.client.post(
+            reverse('mascota_delete', args=[other_mascota.pk])
+        )
+
+        self.assertEqual(list_response.status_code, 200)
+        self.assertNotContains(list_response, other_mascota.nombre)
+        self.assertEqual(update_response.status_code, 404)
+        self.assertEqual(delete_response.status_code, 404)
+        self.assertTrue(
+            Mascota.objects.filter(pk=other_mascota.pk, propietario=other_owner).exists()
+        )
+
     def test_html_delete_requires_post_and_get_only_shows_confirmation(self):
-        self.force_login_with_registered_session()
+        user = self.force_login_with_registered_session()
         mascota = Mascota.objects.create(
             nombre='Nina',
             especie='Conejo',
             raza='Mini Lop',
             edad=1,
             peso=1.2,
-            propietario='Sofía Castro',
+            propietario=user,
             telefono='912345678',
-            correo='sofia@example.com',
         )
         delete_url = reverse('mascota_delete', args=[mascota.pk])
 
@@ -659,15 +737,15 @@ class MascotaModelTest(TestCase):
         self.assertNotIn('_auth_user_id', self.client.session)
 
     def test_mascota_views_require_login(self):
+        user = self.create_test_user()
         mascota = Mascota.objects.create(
             nombre='Nina',
             especie='Conejo',
             raza='Mini Lop',
             edad=1,
             peso=1.2,
-            propietario='Sofía Castro',
+            propietario=user,
             telefono='912345678',
-            correo='sofia@example.com',
         )
         protected_urls = [
             reverse('mascota_list'),

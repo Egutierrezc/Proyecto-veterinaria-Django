@@ -6,6 +6,9 @@ from .models import Mascota
 
 
 class MascotaSerializer(serializers.ModelSerializer):
+    propietario = serializers.SerializerMethodField()
+    correo = serializers.EmailField(source='propietario.email', read_only=True)
+
     class Meta:
         model = Mascota
         fields = [
@@ -22,6 +25,9 @@ class MascotaSerializer(serializers.ModelSerializer):
             'fecha_creacion',
         ]
         read_only_fields = ['id', 'fecha_creacion']
+
+    def get_propietario(self, obj):
+        return obj.propietario.get_full_name() or obj.propietario.get_username()
 
     def validate(self, attrs):
         data = model_to_dict(self.instance, exclude=['fecha_creacion']) if self.instance else {}

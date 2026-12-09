@@ -20,6 +20,8 @@ $env:DB_PASSWORD = ""
 
 Abre `http://127.0.0.1:8000/`. Si MySQL tiene contraseña, reemplaza el valor de `DB_PASSWORD`.
 
+La migración que vincula las mascotas a sus cuentas requiere resolver primero los registros existentes; si encuentra mascotas, se detiene sin borrarlas para evitar perder datos.
+
 ## API
 
 Todas las rutas usan `http://127.0.0.1:8000` como base.
@@ -57,7 +59,7 @@ Todas las rutas requieren un Access Token válido.
 | `PATCH` | `/api/mascotas/<id>/` | Actualiza algunos campos |
 | `DELETE` | `/api/mascotas/<id>/` | Elimina una mascota |
 
-Las respuestas de la API usan JSON. Un registro creado devuelve `201`, un borrado correcto `204`, datos inválidos `400` y un ID inexistente `404`.
+Las respuestas de la API usan JSON. Cada mascota queda asociada a la cuenta autenticada: no envíes `propietario` ni `correo` al crear o actualizar; el dueño y su correo se obtienen del perfil. Un registro creado devuelve `201`, un borrado correcto `204`, datos inválidos `400` y un ID inexistente `404`.
 
 ## Sesiones y tokens
 
