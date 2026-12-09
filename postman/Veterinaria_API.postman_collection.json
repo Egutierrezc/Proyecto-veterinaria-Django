@@ -136,7 +136,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"nombre\": \"Luna\",\n  \"especie\": \"Perro\",\n  \"raza\": \"Labrador\",\n  \"edad\": 4,\n  \"peso\": \"18.50\",\n  \"propietario\": \"Ana Torres\",\n  \"telefono\": \"+56912345678\",\n  \"correo\": \"ana@example.com\",\n  \"observaciones\": \"Vacunada y en buen estado.\"\n}"
+              "raw": "{\n  \"nombre\": \"Luna\",\n  \"especie\": \"Perro\",\n  \"raza\": \"Labrador\",\n  \"edad\": 4,\n  \"peso\": \"18.50\",\n  \"telefono\": \"+56912345678\",\n  \"observaciones\": \"Vacunada y en buen estado.\"\n}"
             },
             "url": {
               "raw": "{{base_url}}/api/mascotas/",
@@ -207,7 +207,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"nombre\": \"Luna Nueva\",\n  \"especie\": \"Perro\",\n  \"raza\": \"Labrador\",\n  \"edad\": 5,\n  \"peso\": \"19.20\",\n  \"propietario\": \"Ana Torres\",\n  \"telefono\": \"+56912345678\",\n  \"correo\": \"ana@example.com\",\n  \"observaciones\": \"Control anual al día.\"\n}"
+              "raw": "{\n  \"nombre\": \"Luna Nueva\",\n  \"especie\": \"Perro\",\n  \"raza\": \"Labrador\",\n  \"edad\": 5,\n  \"peso\": \"19.20\",\n  \"telefono\": \"+56912345678\",\n  \"observaciones\": \"Control anual al día.\"\n}"
             },
             "url": {
               "raw": "{{base_url}}/api/mascotas/{{mascota_id}}/",

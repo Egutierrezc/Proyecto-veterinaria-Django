@@ -1,7 +1,7 @@
 import re
 from decimal import Decimal
 from django import forms
-from django.contrib.auth.forms import UserCreationForm
+from django.contrib.auth.forms import UserCreationForm, UsernameField
 from django.contrib.auth.models import User
 from .models import Mascota
 
@@ -17,16 +17,14 @@ class MascotaForm(forms.ModelForm):
 
     class Meta:
         model = Mascota
-        exclude = ['fecha_creacion']
+        exclude = ['fecha_creacion', 'propietario']
         widgets = {
             'nombre': forms.TextInput(attrs={'class': 'form-control', 'maxlength': 20, 'pattern': LETTER_FIELD_PATTERN, 'title': 'Solo letras, espacios, acentos, apostrofes y guiones', 'data-letter-only': 'true'}),
             'especie': forms.Select(attrs={'class': 'form-select'}),
             'raza': forms.TextInput(attrs={'class': 'form-control', 'maxlength': 20, 'pattern': LETTER_FIELD_PATTERN, 'title': 'Solo letras, espacios, acentos, apostrofes y guiones', 'data-letter-only': 'true'}),
             'edad': forms.NumberInput(attrs={'class': 'form-control', 'min': '1', 'max': '20'}),
             'peso': forms.NumberInput(attrs={'class': 'form-control', 'step': '0.01', 'min': '0.1', 'max': '100'}),
-            'propietario': forms.TextInput(attrs={'class': 'form-control', 'maxlength': 20, 'pattern': LETTER_FIELD_PATTERN, 'title': 'Solo letras, espacios, acentos, apostrofes y guiones', 'data-letter-only': 'true'}),
             'telefono': forms.TextInput(attrs={'class': 'form-control', 'maxlength': 20}),
-            'correo': forms.EmailInput(attrs={'class': 'form-control', 'maxlength': 20}),
         }
 
     @staticmethod
@@ -51,12 +49,6 @@ class MascotaForm(forms.ModelForm):
         if raza is None:
             return raza
         return self._clean_letter_field(raza, 'La raza', 2)
-
-    def clean_propietario(self):
-        propietario = self.cleaned_data.get('propietario')
-        if propietario is None:
-            return propietario
-        return self._clean_letter_field(propietario, 'El nombre del propietario', 3)
 
     def clean_edad(self):
         edad = self.cleaned_data.get('edad')
@@ -87,6 +79,13 @@ class MascotaForm(forms.ModelForm):
 
 
 class RegistroForm(UserCreationForm):
+    username = UsernameField(
+        min_length=3,
+        max_length=30,
+        widget=forms.TextInput(
+            attrs={'class': 'form-control', 'minlength': 3, 'maxlength': 30}
+        ),
+    )
     first_name = forms.CharField(
         label='Nombre',
         max_length=30,
@@ -109,9 +108,6 @@ class RegistroForm(UserCreationForm):
     class Meta(UserCreationForm.Meta):
         model = User
         fields = ['username', 'first_name', 'last_name', 'email']
-        widgets = {
-            'username': forms.TextInput(attrs={'class': 'form-control', 'maxlength': 50}),
-        }
 
     @staticmethod
     def _clean_letter_field(value, label, min_length):

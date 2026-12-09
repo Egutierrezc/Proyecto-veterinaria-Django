@@ -37,9 +37,13 @@ class Mascota(models.Model):
     raza = models.CharField(max_length=20, verbose_name='Raza')
     edad = models.PositiveIntegerField(verbose_name='Edad (años)')
     peso = models.DecimalField(max_digits=5, decimal_places=2, verbose_name='Peso (kg)')
-    propietario = models.CharField(max_length=20, verbose_name='Dueño')
+    propietario = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name='mascotas',
+        verbose_name='Dueño',
+    )
     telefono = models.CharField(max_length=20, verbose_name='Teléfono')
-    correo = models.EmailField(max_length=20, verbose_name='Correo electrónico')
     observaciones = models.TextField(blank=True, verbose_name='Observaciones')
     fecha_creacion = models.DateTimeField(default=timezone.now, verbose_name='Fecha de registro')
 

@@ -98,7 +98,7 @@ def logout_view(request):
 @require_GET
 @session_required
 def mascota_list(request):
-    mascotas = Mascota.objects.all()
+    mascotas = Mascota.objects.filter(propietario=request.user)
     return render(request, 'mascotas/mascota_list.html', {'mascotas': mascotas})
 
 
@@ -108,7 +108,9 @@ def mascota_create(request):
     if request.method == 'POST':
         form = MascotaForm(request.POST)
         if form.is_valid():
-            form.save()
+            mascota = form.save(commit=False)
+            mascota.propietario = request.user
+            mascota.save()
             return redirect('mascota_list')
     else:
         form = MascotaForm()
@@ -119,7 +121,7 @@ def mascota_create(request):
 @require_http_methods(['GET', 'POST'])
 @session_required
 def mascota_update(request, pk):
-    mascota = get_object_or_404(Mascota, pk=pk)
+    mascota = get_object_or_404(Mascota, pk=pk, propietario=request.user)
 
     if request.method == 'POST':
         form = MascotaForm(request.POST, instance=mascota)
@@ -135,7 +137,7 @@ def mascota_update(request, pk):
 @require_http_methods(['GET', 'POST'])
 @session_required
 def mascota_delete(request, pk):
-    mascota = get_object_or_404(Mascota, pk=pk)
+    mascota = get_object_or_404(Mascota, pk=pk, propietario=request.user)
 
     if request.method == 'POST':
         mascota.delete()

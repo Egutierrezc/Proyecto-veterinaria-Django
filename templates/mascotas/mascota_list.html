@@ -33,9 +33,9 @@
                 <td>{{ mascota.especie }}</td>
                 <td>{{ mascota.raza }}</td>
                 <td>{{ mascota.edad }} años</td>
-                <td>{{ mascota.propietario }}</td>
+                <td>{{ mascota.propietario.get_full_name|default:mascota.propietario.username }}</td>
                 <td>{{ mascota.telefono }}</td>
-                <td>{{ mascota.correo }}</td>
+                <td>{{ mascota.propietario.email }}</td>
                 <td class="text-center">
                     <div class="btn-group" role="group">
                         <a href="{% url 'mascota_update' mascota.pk %}" class="btn btn-warning btn-sm">Editar</a>
