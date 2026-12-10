@@ -1,3 +1,0 @@
-$kind: collection
-description: Cierra e invalida la sesión actual. Ejecutar al final de la colección.
-order: 3000
