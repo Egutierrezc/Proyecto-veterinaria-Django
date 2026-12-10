@@ -1,0 +1,16 @@
+$kind: http-example
+request:
+  url: "{{base_url}}/api/mascotas/"
+  method: GET
+response:
+  statusCode: 401
+  statusText: Unauthorized
+  headers:
+    Content-Type: application/json
+  body:
+    type: text
+    content: |-
+      {
+        "detail": "Las credenciales de autenticación no se proveyeron."
+      }
+order: 2000

@@ -1,0 +1,16 @@
+$kind: http-example
+request:
+  url: "{{base_url}}/api/mascotas/{{mascota_id}}/"
+  method: PUT
+response:
+  statusCode: 400
+  statusText: Bad Request
+  headers:
+    Content-Type: application/json
+  body:
+    type: text
+    content: |-
+      {
+        "peso": ["El peso debe estar entre 0,1 y 100 kg."]
+      }
+order: 2000

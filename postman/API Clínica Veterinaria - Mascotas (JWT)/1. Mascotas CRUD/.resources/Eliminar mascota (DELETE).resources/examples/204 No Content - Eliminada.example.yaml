@@ -1,0 +1,11 @@
+$kind: http-example
+request:
+  url: "{{base_url}}/api/mascotas/{{mascota_id}}/"
+  method: DELETE
+response:
+  statusCode: 204
+  statusText: No Content
+  body:
+    type: text
+    content: ""
+order: 1000

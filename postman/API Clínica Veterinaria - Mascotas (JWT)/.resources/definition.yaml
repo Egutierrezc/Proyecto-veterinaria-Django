@@ -1,0 +1,9 @@
+$kind: collection
+description: |-
+  Colección para probar autenticación JWT con sesiones activas y el CRUD de mascotas.
+  Ejecuta las solicitudes en orden: CSRF, login, refresh/verify, CRUD y logout al final.
+variables:
+  base_url: http://127.0.0.1:8000
+  csrf_token: ""
+  access_token: ""
+  mascota_id: "1"

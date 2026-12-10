@@ -1,0 +1,11 @@
+$kind: http-request
+url: "{{base_url}}/api/mascotas/{{mascota_id}}/"
+method: GET
+headers:
+  Accept: application/json
+auth:
+  type: bearer
+  credentials:
+    token: "{{access_token}}"
+examples: ./.resources/Consultar mascota por ID (GET).resources/examples
+order: 3000

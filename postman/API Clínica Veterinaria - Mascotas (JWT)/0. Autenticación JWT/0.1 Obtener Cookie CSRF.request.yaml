@@ -1,0 +1,18 @@
+$kind: http-request
+url: "{{base_url}}/api/csrf/"
+method: GET
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Cookie CSRF obtenida (200)', function () {
+        pm.response.to.have.status(200);
+      });
+      const csrf = pm.cookies.get('csrftoken');
+      pm.test('La respuesta dejó la cookie csrftoken', function () {
+        pm.expect(csrf).to.be.a('string').and.not.empty;
+      });
+      if (csrf) {
+        pm.collectionVariables.set('csrf_token', csrf);
+      }
+    language: text/javascript
+order: 1000

@@ -1,0 +1,24 @@
+$kind: http-request
+url: "{{base_url}}/api/mascotas/{{mascota_id}}/"
+method: PUT
+headers:
+  Content-Type: application/json
+  Accept: application/json
+body:
+  type: text
+  content: |-
+    {
+      "nombre": "Luna Nueva",
+      "especie": "Perro",
+      "raza": "Labrador",
+      "edad": 5,
+      "peso": "19.20",
+      "telefono": "+56912345678",
+      "observaciones": "Control anual al día."
+    }
+auth:
+  type: bearer
+  credentials:
+    token: "{{access_token}}"
+examples: ./.resources/Actualizar mascota (PUT).resources/examples
+order: 4000

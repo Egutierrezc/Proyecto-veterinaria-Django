@@ -1,0 +1,20 @@
+$kind: http-request
+url: "{{base_url}}/api/token/refresh/"
+method: POST
+headers:
+  Accept: application/json
+  X-CSRFToken: "{{csrf_token}}"
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Access Token renovado (200)', function () {
+        pm.response.to.have.status(200);
+      });
+      if (pm.response.code === 200) {
+        const jsonData = pm.response.json();
+        pm.expect(jsonData.access).to.be.a('string').and.not.empty;
+        pm.expect(jsonData).not.to.have.property('refresh');
+        pm.collectionVariables.set('access_token', jsonData.access);
+      }
+    language: text/javascript
+order: 3000
