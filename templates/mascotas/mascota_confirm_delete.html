@@ -12,7 +12,7 @@
                 <p class="lead mb-2">¿Seguro que deseas eliminar a <strong>{{ mascota.nombre }}</strong>?</p>
                 <p class="text-muted">Esta acción no se puede deshacer.</p>
 
-                <form method="post">
+                <form method="post" data-http-method="DELETE">
                     {% csrf_token %}
                     <div class="d-flex justify-content-center gap-3 mt-4">
                         <a href="{% url 'mascota_list' %}" class="btn btn-outline-secondary">Cancelar</a>
@@ -23,4 +23,53 @@
         </div>
     </div>
 </div>
+<script>
+    document.addEventListener('DOMContentLoaded', function () {
+        const deleteForm = document.querySelector('[data-http-method="DELETE"]');
+        deleteForm.addEventListener('submit', async function (event) {
+            event.preventDefault();
+            const form = event.currentTarget;
+            const submitButton = form.querySelector('[type="submit"]');
+            const csrfToken = form.querySelector('[name="csrfmiddlewaretoken"]').value;
+            let requestError = form.querySelector('[data-request-error]');
+            if (!requestError) {
+                requestError = document.createElement('div');
+                requestError.className = 'alert alert-danger mt-3';
+                requestError.setAttribute('role', 'alert');
+                requestError.dataset.requestError = '';
+                form.prepend(requestError);
+            }
+            requestError.hidden = true;
+            submitButton.disabled = true;
+
+            try {
+                const response = await fetch(form.action || window.location.href, {
+                    method: 'DELETE',
+                    credentials: 'same-origin',
+                    headers: {
+                        'X-CSRFToken': csrfToken,
+                        'X-Requested-With': 'XMLHttpRequest'
+                    }
+                });
+                const contentType = response.headers.get('content-type') || '';
+                if (!contentType.includes('application/json')) {
+                    throw new Error('No se pudo eliminar la mascota (HTTP ' + response.status + ').');
+                }
+                const data = await response.json();
+
+                if (response.ok && data.redirect_url) {
+                    window.location.assign(data.redirect_url);
+                    return;
+                }
+
+                throw new Error('No se pudo eliminar la mascota (HTTP ' + response.status + ').');
+            } catch (error) {
+                requestError.textContent = error.message || 'No se pudo completar la solicitud.';
+                requestError.hidden = false;
+            } finally {
+                submitButton.disabled = false;
+            }
+        });
+    });
+</script>
 {% endblock %}

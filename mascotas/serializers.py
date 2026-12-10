@@ -1,5 +1,6 @@
 from django.forms.models import model_to_dict
 from rest_framework import serializers
+from drf_spectacular.utils import extend_schema_field
 
 from .forms import MascotaForm
 from .models import Mascota
@@ -26,6 +27,7 @@ class MascotaSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ['id', 'fecha_creacion']
 
+    @extend_schema_field(serializers.CharField)
     def get_propietario(self, obj):
         return obj.propietario.get_full_name() or obj.propietario.get_username()
 

@@ -1,8 +1,9 @@
 from datetime import timedelta
+from urllib.parse import urlencode
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.test import Client, TestCase
 from django.urls import reverse
 from django.utils import timezone
 from rest_framework.exceptions import AuthenticationFailed
@@ -376,7 +377,7 @@ class MascotaApiTests(TestCase):
             updated_data,
             format='json',
         )
-        self.assertEqual(update_response.status_code, 200)
+        self.assertEqual(update_response.status_code, 200, update_response.content)
         mascota = Mascota.objects.get(pk=mascota_id)
         self.assertEqual(mascota.nombre, 'Luna Nueva')
 
@@ -634,9 +635,11 @@ class MascotaModelTest(TestCase):
             observaciones='Muy tranquila.',
         )
 
-        update_response = self.client.post(
+        edit_page = self.client.get(reverse('mascota_update', args=[mascota.pk]))
+        self.assertContains(edit_page, 'data-http-method="PUT"')
+        update_response = self.client.put(
             reverse('mascota_update', args=[mascota.pk]),
-            {
+            urlencode({
                 'nombre': 'Nina',
                 'especie': 'Conejo',
                 'raza': 'Mini Lop',
@@ -644,14 +647,27 @@ class MascotaModelTest(TestCase):
                 'peso': 1.5,
                 'telefono': '912345678',
                 'observaciones': 'Muy tranquila y saludable.',
-            },
+            }),
+            content_type='application/x-www-form-urlencoded',
         )
-        self.assertEqual(update_response.status_code, 302)
+        self.assertEqual(update_response.status_code, 200)
+        self.assertEqual(update_response.json()['redirect_url'], reverse('mascota_list'))
         mascota.refresh_from_db()
         self.assertEqual(mascota.edad, 2)
 
-        delete_response = self.client.post(reverse('mascota_delete', args=[mascota.pk]))
-        self.assertEqual(delete_response.status_code, 302)
+        invalid_data = valid_mascota_data()
+        invalid_data['edad'] = 30
+        invalid_update = self.client.put(
+            reverse('mascota_update', args=[mascota.pk]),
+            urlencode(invalid_data),
+            content_type='application/x-www-form-urlencoded',
+        )
+        self.assertEqual(invalid_update.status_code, 400)
+        self.assertIn('edad', invalid_update.json()['errors'])
+
+        delete_response = self.client.delete(reverse('mascota_delete', args=[mascota.pk]))
+        self.assertEqual(delete_response.status_code, 200)
+        self.assertEqual(delete_response.json()['redirect_url'], reverse('mascota_list'))
         self.assertFalse(Mascota.objects.filter(pk=mascota.pk).exists())
 
     def test_users_only_see_and_manage_their_own_pets(self):
@@ -684,7 +700,7 @@ class MascotaModelTest(TestCase):
             Mascota.objects.filter(pk=other_mascota.pk, propietario=other_owner).exists()
         )
 
-    def test_html_delete_requires_post_and_get_only_shows_confirmation(self):
+    def test_html_delete_requires_confirmation_and_accepts_delete(self):
         user = self.force_login_with_registered_session()
         mascota = Mascota.objects.create(
             nombre='Nina',
@@ -699,14 +715,53 @@ class MascotaModelTest(TestCase):
 
         confirmation_response = self.client.get(delete_url)
         self.assertEqual(confirmation_response.status_code, 200)
+        self.assertContains(confirmation_response, 'data-http-method="DELETE"')
         self.assertTrue(Mascota.objects.filter(pk=mascota.pk).exists())
 
-        delete_method_response = self.client.delete(delete_url)
-        self.assertEqual(delete_method_response.status_code, 405)
-        self.assertTrue(Mascota.objects.filter(pk=mascota.pk).exists())
+        delete_response = self.client.delete(delete_url)
+        self.assertEqual(delete_response.status_code, 200)
+        self.assertFalse(Mascota.objects.filter(pk=mascota.pk).exists())
 
-        post_response = self.client.post(delete_url)
-        self.assertEqual(post_response.status_code, 302)
+    def test_html_put_and_delete_require_csrf_tokens(self):
+        user = self.force_login_with_registered_session()
+        mascota = Mascota.objects.create(
+            propietario=user,
+            **valid_mascota_data(),
+        )
+        client = Client(enforce_csrf_checks=True)
+        client.force_login(user)
+        UserSession.objects.create(
+            user=user,
+            django_session_key=client.session.session_key,
+            expires_at=timezone.now() + timedelta(seconds=settings.SESSION_COOKIE_AGE),
+        )
+        update_url = reverse('mascota_update', args=[mascota.pk])
+        delete_url = reverse('mascota_delete', args=[mascota.pk])
+        csrf_response = client.get(update_url)
+        csrf_token = csrf_response.cookies[settings.CSRF_COOKIE_NAME].value
+        update_data = valid_mascota_data()
+
+        rejected_update = client.put(
+            update_url,
+            urlencode(update_data),
+            content_type='application/x-www-form-urlencoded',
+        )
+        accepted_update = client.put(
+            update_url,
+            urlencode(update_data),
+            content_type='application/x-www-form-urlencoded',
+            HTTP_X_CSRFTOKEN=csrf_token,
+        )
+        rejected_delete = client.delete(delete_url)
+        accepted_delete = client.delete(
+            delete_url,
+            HTTP_X_CSRFTOKEN=csrf_token,
+        )
+
+        self.assertEqual(rejected_update.status_code, 403)
+        self.assertEqual(accepted_update.status_code, 200, accepted_update.content)
+        self.assertEqual(rejected_delete.status_code, 403)
+        self.assertEqual(accepted_delete.status_code, 200)
         self.assertFalse(Mascota.objects.filter(pk=mascota.pk).exists())
 
     def test_login_creates_django_session(self):

@@ -4,10 +4,11 @@ from uuid import uuid4
 from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
-from rest_framework import status
+from rest_framework import serializers, status
 from rest_framework.authentication import CSRFCheck
 from rest_framework.exceptions import AuthenticationFailed, PermissionDenied
 from rest_framework.response import Response
+from drf_spectacular.utils import OpenApiResponse, extend_schema
 from rest_framework.views import APIView
 from rest_framework_simplejwt.exceptions import InvalidToken, TokenError
 from rest_framework_simplejwt.serializers import (
@@ -149,7 +150,19 @@ class SessionTokenVerifyView(TokenVerifyView):
     serializer_class = SessionTokenVerifySerializer
 
 
+class SessionLogoutResponseSerializer(serializers.Serializer):
+    detail = serializers.CharField()
+
+
 class SessionLogoutView(CookieCSRFMixin, APIView):
+    @extend_schema(
+        request=None,
+        responses={
+            200: SessionLogoutResponseSerializer,
+            401: OpenApiResponse(description='Autenticación inválida o sesión inactiva.'),
+            403: OpenApiResponse(description='Token CSRF ausente o inválido.'),
+        },
+    )
     def post(self, request):
         refresh_value = request.COOKIES.get(settings.JWT_REFRESH_COOKIE_NAME)
         if not refresh_value:
