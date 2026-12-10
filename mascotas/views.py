@@ -1,6 +1,7 @@
 from django.conf import settings
 from django.contrib.auth import login, logout
 from django.contrib.auth.forms import AuthenticationForm
+from django.http import JsonResponse, QueryDict
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -118,29 +119,48 @@ def mascota_create(request):
     return render(request, 'mascotas/mascota_form.html', {'form': form, 'titulo': 'Registrar mascota'})
 
 
-@require_http_methods(['GET', 'POST'])
+@require_http_methods(['GET', 'POST', 'PUT'])
 @session_required
 def mascota_update(request, pk):
     mascota = get_object_or_404(Mascota, pk=pk, propietario=request.user)
 
-    if request.method == 'POST':
-        form = MascotaForm(request.POST, instance=mascota)
+    if request.method in ('POST', 'PUT'):
+        form_data = (
+            QueryDict(request.body, encoding=request.encoding)
+            if request.method == 'PUT'
+            else request.POST
+        )
+        form = MascotaForm(form_data, instance=mascota)
         if form.is_valid():
             form.save()
+            if request.method == 'PUT':
+                return JsonResponse({'redirect_url': reverse('mascota_list')})
             return redirect('mascota_list')
+        if request.method == 'PUT':
+            return JsonResponse(
+                {
+                    'errors': {
+                        field: [str(error) for error in errors]
+                        for field, errors in form.errors.items()
+                    }
+                },
+                status=400,
+            )
     else:
         form = MascotaForm(instance=mascota)
 
     return render(request, 'mascotas/mascota_form.html', {'form': form, 'titulo': 'Editar mascota', 'mascota': mascota})
 
 
-@require_http_methods(['GET', 'POST'])
+@require_http_methods(['GET', 'POST', 'DELETE'])
 @session_required
 def mascota_delete(request, pk):
     mascota = get_object_or_404(Mascota, pk=pk, propietario=request.user)
 
-    if request.method == 'POST':
+    if request.method in ('POST', 'DELETE'):
         mascota.delete()
+        if request.method == 'DELETE':
+            return JsonResponse({'redirect_url': reverse('mascota_list')})
         return redirect('mascota_list')
 
     return render(request, 'mascotas/mascota_confirm_delete.html', {'mascota': mascota})
